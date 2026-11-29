@@ -29,10 +29,10 @@
  const fHr = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2)}/hr`;
  const fUsdS = (n) => `${n < 0 ? '-' : n > 0 ? '+' : ''}$${Math.abs(n).toFixed(2)}`;
  const fmtExp = (row) => {
-  const b1 = dirty() ? S.sbTvl : FIT.val_tvl_slope, b2 = FIT.val_era_slope || 0, b3 = FIT.val_hist_slope || 0, b4 = FIT.val_breadth_slope || 0, b5 = FIT.val_chain_age_slope || 0, b6 = FIT.val_div_slope || 0, b7 = FIT.val_rev_tvl_slope || 0, b8 = FIT.val_fees_gro_slope || 0, b9 = FIT.val_rev_signed365_slope || 0, b10 = FIT.val_take_rate180_slope || 0;
+  const b1 = dirty() ? S.sbTvl : FIT.val_tvl_slope, b2 = FIT.val_era_slope || 0, b3 = FIT.val_hist_slope || 0, b4 = FIT.val_breadth_slope || 0, b5 = FIT.val_chain_age_slope || 0, b6 = FIT.val_div_slope || 0, b7 = FIT.val_rev_tvl_slope || 0, b8 = FIT.val_fees_gro_slope || 0, b9 = FIT.val_rev_signed365_slope || 0, b10 = FIT.val_take_rate180_slope || 0, b11 = FIT.val_tr_trend_slope || 0;
   const tm = (b, n) => (b ? ` ${b < 0 ? '-' : '+'} ${Math.abs(b).toFixed(4)}·${n}` : '');
   const h1 = tm(b3, 'z(g180)') + tm(b4, `z(g180·ch^${FIT.val_breadth_exp || 0.6})`) + tm(b5, 'z(cg180·ln1p(age))');
-  const h2 = tm(b6, 'div²₋') + tm(b7, 'z(rev/TVL)') + tm(b8, 'z(feeGro)') + tm(b9, 'z(revS365)') + tm(b10, 'z(takeR)');
+  const h2 = tm(b6, 'div²₋') + tm(b7, 'z(rev/TVL)') + tm(b8, 'z(feeGro)') + tm(b9, 'z(revS365)') + tm(b10, 'z(takeR)') + tm(b11, 'z(trTr)');
   if (row) {
    const era = row.listed_at != null && row.listed_at >= FIT.val_era_cutoff ? 1 : 0, sl = b1 + era * b2;
    const gT = row.hist_g180 != null ? `g180=${row.hist_g180 >= 0 ? '+' : ''}${row.hist_g180.toFixed(2)}` : 'g180=med';
@@ -41,7 +41,8 @@
    const fT = row.hist_fees_gro != null ? `fg=${row.hist_fees_gro.toFixed(2)}` : 'fg=0';
    const sT = `r365=${(row.hist_rev_signed365 || 0).toFixed(2)}`;
    const trT = row.hist_take_rate180 != null ? `tr=${row.hist_take_rate180.toFixed(2)}` : 'tr=0';
-   return `exp(${FIT.val_intercept} ${sl < 0 ? '-' : '+'} ${Math.abs(sl).toFixed(4)}·ln(TVL/$50M)${h1}${h2}) [${era ? '>=2023' : '<2023'}, ${gT}, ${cT}, ${rT}, ${fT}, ${sT}, ${trT}]`;
+   const ttT = row.hist_tr_trend != null ? `tt=${row.hist_tr_trend >= 0 ? '+' : ''}${row.hist_tr_trend.toFixed(2)}` : 'tt=0';
+   return `exp(${FIT.val_intercept} ${sl < 0 ? '-' : '+'} ${Math.abs(sl).toFixed(4)}·ln(TVL/$50M)${h1}${h2}) [${era ? '>=2023' : '<2023'}, ${gT}, ${cT}, ${rT}, ${fT}, ${sT}, ${trT}, ${ttT}]`;
   }
   const head = b1 < 0 && b2 < 0
    ? `exp(${FIT.val_intercept} - (${Math.abs(b1)}+${Math.abs(b2)}·I[>=2023])·ln(TVL/$50M)`
@@ -52,25 +53,22 @@
  const dirty = () => Math.abs(S.sbTvl - FIT.val_tvl_slope) > 1e-4 || Math.abs(S.sbCat - 1) > 1e-4 || Math.abs(S.sbHor - FIT.horizon_days) > 1 || Math.abs(S.sbPar - FIT.parent_tokenless_prob) > 1e-4;
  const sbOpts = () => ({ tvlSlope: S.sbTvl, catWeight: S.sbCat, horizonDays: S.sbHor, parentProb: S.sbPar });
 
- function E(tag, attrs, ...kids) {
+ const E = (tag, attrs, ...kids) => {
   const n = document.createElement(tag);
-  if (attrs) {
-   for (const [k, v] of Object.entries(attrs)) {
-    if (v == null) continue;
-    if (k === 'class') n.className = v;
-    else if (k === 'text') n.textContent = v;
-    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, String(v));
-   }
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+   if (v == null) continue;
+   if (k === 'class') n.className = v;
+   else if (k === 'text') n.textContent = v;
+   else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+   else n.setAttribute(k, String(v));
   }
-  const add = (c) => {
-   if (!c && c !== 0) return;
-   if (Array.isArray(c)) c.forEach(add);
-   else n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  };
+  const add = (c) => { if (!c && c !== 0) return; if (Array.isArray(c)) c.forEach(add); else n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); };
   kids.forEach(add);
   return n;
- }
+ };
+ const D = (c, ...k) => E('div', c ? { class: c } : null, ...k);
+ const SP = (c, t) => E('span', c ? { class: c, text: t } : { text: t });
+ const TD = (c, t) => E('td', c ? { class: c, text: t } : { text: t });
 
  const catCnt = {}, chCnt = {};
  DATA.rows.forEach((r) => {
@@ -149,16 +147,16 @@
  }
 
  const cBadge = (r) => { const [s, c, d] = COHORT[r.cohort] || COHORT['pre-early']; return E('span', { class: `badge ${c}`, title: d, text: s }); };
- const vBadge = (v) => E('span', { class: `badge ${VCLS[v] || 'v-scale'}`, text: v });
- const kpi = (l, v, c, n) => E('div', { class: 'kpi' }, E('span', { class: 'kpi-label', text: l }), E('b', { class: `kpi-val ${c || ''}`, text: v }), E('span', { class: 'kpi-note', text: n }));
- const bdRow = (l, d, v, c) => E('div', { class: `bd-row ${c || ''}` }, E('span', { class: 'bd-label', text: l }), E('span', { class: 'bd-detail', text: d }), E('span', { class: 'bd-val', text: v }));
+ const vBadge = (v) => SP(`badge ${VCLS[v] || 'v-scale'}`, v);
+ const kpi = (l, v, c, n) => D('kpi', SP('kpi-label', l), E('b', { class: `kpi-val ${c || ''}`, text: v }), SP('kpi-note', n));
+ const bdRow = (l, d, v, c) => D(`bd-row ${c || ''}`, SP('bd-label', l), SP('bd-detail', d), SP('bd-val', v));
  const resetF = () => { S.q = ''; S.cat = 'all'; S.chain = 'all'; S.minTvl = 0; S.verdict = 'all'; S.wlOnly = false; S.page = 1; writeHash(); render(); };
 
  function renderTopbar() {
   return E('header', { class: 'topbar' },
-   E('div', { class: 'brand' }, E('span', { class: 'pulse', 'aria-hidden': 'true' }), E('span', { class: 'brand-title', text: 'TOKEN RADAR' }), E('span', { class: 'pill-tag', text: DATA.model_version })),
-   E('div', { class: 'top-meta' }, E('span', { text: `Snapshot ${DATA.as_of}` }), E('span', { class: 'sep', text: '|' }), E('span', { text: `${INT.rankable_total} Pre-Token Ranked / ${INT.snapshot_total} Accounted` }), E('span', { class: 'sep', text: '|' }), E('span', { text: `Watchlist Floor ${fUsd(DATA.floor_usd)}` })),
-   E('div', { class: 'top-actions' },
+   D('brand', E('span', { class: 'pulse', 'aria-hidden': 'true' }), SP('brand-title', 'TOKEN RADAR'), SP('pill-tag', DATA.model_version)),
+   D('top-meta', SP(0, `Snapshot ${DATA.as_of}`), SP('sep', '|'), SP(0, `${INT.rankable_total} Pre-Token Ranked / ${INT.snapshot_total} Accounted`), SP('sep', '|'), SP(0, `Watchlist Floor ${fUsd(DATA.floor_usd)}`)),
+   D('top-actions',
     E('button', { type: 'button', class: `btn-ghost${S.showSandbox ? ' active' : ''}`, text: S.showSandbox ? 'Hide Sandbox' : 'Model Sandbox', onclick: () => { S.showSandbox = !S.showSandbox; writeHash(); render(); } }),
     E('button', { type: 'button', class: 'btn-ghost', text: 'Methodology', onclick: () => document.getElementById('methodology')?.scrollIntoView({ behavior: 'smooth' }) }),
    ),
@@ -174,18 +172,18 @@
    ? `7d growth (WF ${wfBase}→x${dMap.growth.wf_med_x.toFixed(2)}, R²↓), Age-in-Val (WF ${wfBase}→x${dMap.age.wf_med_x.toFixed(2)})`
    : HO.val_dropped.join(', ');
   return E('section', { class: 'hero' },
-   E('div', null,
+   D(0,
     E('h1', { text: 'Pre-Token Launch Valuation, Odds & Costed Farm Terminal' }),
-    E('p', { class: 'hero-sub', text: `Product rule before ranking: ${INT.rankable_total} pre-token rows by Huber TVL/era + 180d TVL/breadth/chain-age + Stage-2 neg-div/rev/fees/rev365/takeR (yW[p5,p95]) + CatRes (${FIT.live_calib_count} peers) × L2 logit 2y odds (${FIT.odds_clean_count} peers). Terms kept only on blind lift.` }),
+    E('p', { class: 'hero-sub', text: `Product rule before ranking: ${INT.rankable_total} pre-token rows by Huber TVL/era + 180d TVL/breadth/chain-age + Stage-2 neg-div/rev/fees/rev365/takeR/trTrend (yW[p5,p95]) + CatRes (${FIT.live_calib_count} peers) × L2 logit 2y odds (${FIT.odds_clean_count} peers). Terms kept only on blind lift.` }),
     E('div', { class: 'ho-strip', 'aria-label': 'Held-out validation summary' },
      E('span', { class: 'ho-pill' }, 'Walk-Forward: ', E('b', { text: `x${HO.val_wf_med_x.toFixed(2)}` }), ` vs x${HO.val_wf_flat_med_x.toFixed(2)} flat (${HO.val_wf_lift.toFixed(2)}×, n=${HO.val_wf_n})`),
      E('span', { class: 'ho-pill cy' }, 'Odds AUC: ', E('b', { text: `${HO.odds_loo_auc.toFixed(3)} LOO` }), ` / ${HO.odds_wf_auc.toFixed(3)} WF`),
      E('span', { class: 'ho-pill' }, 'Leave-One-Out: ', E('b', { text: `x${HO.val_loo_med_x.toFixed(2)}` }), ` vs x${HO.val_loo_flat_med_x.toFixed(2)} flat (${HO.val_loo_lift.toFixed(2)}×, n=${HO.val_loo_n})`),
-     E('span', { class: 'ho-pill cy' }, 'Odds Features: ', E('b', { text: 'Age, Cat, TVL, Chains, 180d TVL' })),
+     E('span', { class: 'ho-pill cy' }, 'Odds Features: ', E('b', { text: 'Age, Cat, TVL, Chains, 180d TVL, TakeR' })),
      E('span', { class: 'ho-pill am' }, 'Rejected on Blind Test (Val): ', E('b', { text: rejText })),
     ),
    ),
-   E('div', { class: 'kpi-grid' },
+   D('kpi-grid',
     kpi('Watchlist', `${INT.watchlist} / ${INT.watchlist}`, 'am', '100% floor ($50M+) covered'),
     kpi('Ranked Board', `${INT.rankable_total} rows`, 'em', `${INT.watchlist} WL + ${INT.early_below_floor} early + ${INT.parent_above_floor} sub`),
     kpi('Walk-Forward', `x${HO.val_wf_med_x.toFixed(2)}`, 'em', `${HO.val_wf_lift.toFixed(2)}× lift · R² +${HO.val_wf_r2.toFixed(3)}`),
@@ -199,17 +197,17 @@
  function renderIntegrity() {
   const T = Math.max(1, INT.snapshot_total), prod = INT.excluded_product_above_floor + INT.excluded_product_below_floor;
   const seg = (c, n, l) => E('div', { class: `int-seg ${c}`, style: `width:${((n / T) * 100).toFixed(2)}%`, title: `${l}: ${n}/${T}` });
-  const leg = (c, l, v) => E('span', { class: 'int-item' }, E('span', { class: `dot ${c}` }), l, ' ', E('b', { text: v }));
+  const leg = (c, l, v) => E('span', { class: 'int-item' }, SP(`dot ${c}`, ''), l, ' ', E('b', { text: v }));
   return E('section', { class: 'integrity-card', 'aria-label': '758-protocol universe integrity strip' },
-   E('div', { class: 'int-top' },
-    E('span', { class: 'int-title', text: `Universe Integrity Strip — ${INT.snapshot_total} Snapshot → ${INT.watchlist} Watchlist → ${INT.rankable_total} Rankable Pre-Token` }),
-    E('span', { class: 'int-check', text: `✓ ${INT.rankable_total} + ${INT.live_token_total} + ${INT.excluded_pre_total} = ${INT.snapshot_total} (${INT.unaccounted} unaccounted · 0 product-rule violations)` }),
+   D('int-top',
+    SP('int-title', `Universe Integrity Strip — ${INT.snapshot_total} Snapshot → ${INT.watchlist} Watchlist → ${INT.rankable_total} Rankable Pre-Token`),
+    SP('int-check', `✓ ${INT.rankable_total} + ${INT.live_token_total} + ${INT.excluded_pre_total} = ${INT.snapshot_total} (${INT.unaccounted} unaccounted · 0 product-rule violations)`),
    ),
    E('div', { class: 'int-bar', role: 'img', 'aria-label': 'Breakdown of all 758 snapshot protocols' },
     seg('seg-wl', INT.watchlist, 'Watchlist'), seg('seg-early', INT.early_below_floor, 'Early <$50M'), seg('seg-parent', INT.parent_above_floor, 'Parent-linked'),
     seg('seg-live', INT.live_token_total, 'Live-token peers'), seg('seg-prod', prod, 'Excluded products'), seg('seg-cex', INT.excluded_cex, 'Excluded CEX'),
    ),
-   E('div', { class: 'int-legend' },
+   D('int-legend',
     leg('seg-wl', 'Watchlist:', `${INT.watchlist}`), leg('seg-early', 'Early <$50M:', `${INT.early_below_floor}`), leg('seg-parent', 'Parent-Linked:', `${INT.parent_above_floor}`),
     leg('seg-live', 'Live-Token Comps (unranked):', `${INT.live_token_total} (${INT.live_valuation_peers} val)`),
     leg('seg-prod', 'Excluded Products:', `${prod} (${INT.excluded_product_above_floor} >=$50M, ${INT.excluded_product_below_floor} <$50M)`),
@@ -293,25 +291,25 @@
   const tbody = E('tbody', null, slice.map((r, i) => {
    const gCls = r.change_7d == null ? 'flat' : r.change_7d > 0 ? 'pos' : r.change_7d < 0 ? 'neg' : 'flat';
    const chs = r.chains || [], extra = chs.length - 2;
-   const chCell = E('td', { class: 'chains-cell' }, E('div', { class: 'chain-chips' }, chs.slice(0, 2).map((c) => E('span', { class: 'chip', text: c })), extra > 0 ? E('span', { class: 'chip', text: `+${extra}` }) : null));
+   const chCell = E('td', { class: 'chains-cell' }, D('chain-chips', chs.slice(0, 2).map((c) => SP('chip', c)), extra > 0 ? SP('chip', `+${extra}`) : null));
    if (isLive) {
     const pct = Math.max(3, Math.round((Math.log10(r.mcap_usd + 1) / Math.log10(maxBar + 1)) * 100));
     return E('tr', null,
-     E('td', { class: 'rank-cell', text: `P${start + i + 1}` }),
-     E('td', null, E('div', { class: 'proto-cell' }, E('div', { class: 'proto-top' }, E('span', { class: 'proto-name', text: r.name }), E('span', { class: 'badge b-live', text: `COMP · ${r.symbol || 'LIVE'}` })), E('div', { class: 'proto-sub' }, E('span', { text: r.category || 'Other' }), E('span', { text: '· Calibration peer only (unranked)' })))),
-     chCell, E('td', { class: 'num', text: fUsd(r.tvl_usd) }), E('td', { class: `num ${gCls}`, text: fPct(r.change_7d) }),
-     E('td', { class: 'num', text: fAge(r.age_days) }), E('td', { class: 'num', text: `${r.ratio.toFixed(3)}x` }),
-     E('td', null, E('div', { class: 'val-cell' }, E('div', { class: 'val-top' }, E('div', { class: 'val-bar live-bar', 'aria-hidden': 'true' }, E('i', { style: `width:${pct}%` })), E('span', { class: 'val-num', text: fUsd(r.mcap_usd) })))),
+     TD('rank-cell', `P${start + i + 1}`),
+     E('td', null, D('proto-cell', D('proto-top', SP('proto-name', r.name), SP('badge b-live', `COMP · ${r.symbol || 'LIVE'}`)), D('proto-sub', SP(0, r.category || 'Other'), SP(0, '· Calibration peer only (unranked)')))),
+     chCell, TD('num', fUsd(r.tvl_usd)), TD(`num ${gCls}`, fPct(r.change_7d)),
+     TD('num', fAge(r.age_days)), TD('num', `${r.ratio.toFixed(3)}x`),
+     E('td', null, D('val-cell', D('val-top', E('div', { class: 'val-bar live-bar', 'aria-hidden': 'true' }, E('i', { style: `width:${pct}%` })), SP('val-num', fUsd(r.mcap_usd))))),
     );
    }
    const pct = Math.max(3, Math.round((Math.log10(r.implied_value_usd + 1) / Math.log10(maxBar + 1)) * 100)), f = r.farm;
    return E('tr', { 'data-slug': r.slug, 'data-selected': S.selected === r.slug ? 'true' : 'false', tabindex: '0', onclick: () => openDrawer(r.slug), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDrawer(r.slug); } } },
-    E('td', { class: `rank-cell${r.rank <= 10 ? ' rank-top' : ''}`, text: `#${r.rank}` }),
-    E('td', null, E('div', { class: 'proto-cell' }, E('div', { class: 'proto-top' }, E('span', { class: 'proto-name', text: r.name }), cBadge(r)), E('div', { class: 'proto-sub' }, E('span', { text: r.category || 'Other' }), E('span', { text: '· Records no token' })))),
-    chCell, E('td', { class: 'num', text: fUsd(r.tvl_usd) }), E('td', { class: `num ${gCls}`, text: fPct(r.change_7d) }),
-    E('td', { class: 'num', text: fPr(r.launch_odds) }),
-    E('td', null, E('div', { class: 'farm-cell' }, E('span', { class: `farm-rate ${f.net_per_hour > 0 ? 'pos' : f.net_per_hour < 0 ? 'neg' : 'flat'}`, text: fHr(f.net_per_hour) }), vBadge(f.verdict))),
-    E('td', null, E('div', { class: 'val-cell' }, E('div', { class: 'val-top' }, E('div', { class: 'val-bar', 'aria-hidden': 'true' }, E('i', { style: `width:${pct}%` })), E('span', { class: 'val-num', text: fUsd(r.implied_value_usd) })), E('span', { class: 'val-range', text: `50% PI $${fSh(r.range_low_usd)}–$${fSh(r.range_high_usd)}` }))),
+    TD(`rank-cell${r.rank <= 10 ? ' rank-top' : ''}`, `#${r.rank}`),
+    E('td', null, D('proto-cell', D('proto-top', SP('proto-name', r.name), cBadge(r)), D('proto-sub', SP(0, r.category || 'Other'), SP(0, '· Records no token')))),
+    chCell, TD('num', fUsd(r.tvl_usd)), TD(`num ${gCls}`, fPct(r.change_7d)),
+    TD('num', fPr(r.launch_odds)),
+    E('td', null, D('farm-cell', SP(`farm-rate ${f.net_per_hour > 0 ? 'pos' : f.net_per_hour < 0 ? 'neg' : 'flat'}`, fHr(f.net_per_hour)), vBadge(f.verdict))),
+    E('td', null, D('val-cell', D('val-top', E('div', { class: 'val-bar', 'aria-hidden': 'true' }, E('i', { style: `width:${pct}%` })), SP('val-num', fUsd(r.implied_value_usd))), SP('val-range', `50% PI $${fSh(r.range_low_usd)}–$${fSh(r.range_high_usd)}`))),
    );
   }));
 
@@ -352,11 +350,11 @@
     E('table', { class: 'ho-table' },
      E('thead', null, E('tr', null, E('th', { text: 'Model & Blind Test' }), E('th', { class: 'num', text: 'Walk-Forward' }), E('th', { class: 'num', text: 'Leave-One-Out' }), E('th', { text: 'Kept / Rejected Decision' }))),
      E('tbody', null,
-      E('tr', null, E('td', { text: 'Flat 0.25x TVL (base)' }), E('td', { class: 'num', text: `x${HO.val_wf_flat_med_x.toFixed(2)} (R² -0.238)` }), E('td', { class: 'num', text: `x${HO.val_loo_flat_med_x.toFixed(2)} (R² -0.037)` }), E('td', { text: 'Baseline reference' })),
-      E('tr', null, E('td', { text: 'Fitted Val (11-feat+yW+Cat)' }), E('td', { class: 'num pos', text: `x${HO.val_wf_med_x.toFixed(2)} (${HO.val_wf_lift.toFixed(2)}×)` }), E('td', { class: 'num pos', text: `x${HO.val_loo_med_x.toFixed(2)} (${HO.val_loo_lift.toFixed(2)}×)` }), E('td', { text: `KEPT: ${HO.val_kept.join(', ')}` })),
-      E('tr', null, E('td', { text: '+ 7d TVL growth (Val)' }), E('td', { class: 'num neg', text: gSt ? `x${gSt.wf_med_x.toFixed(2)} (R² ${gSt.wf_r2.toFixed(3)})` : 'Degraded WF' }), E('td', { class: 'num neg', text: gSt ? `x${gSt.loo_med_x.toFixed(2)} (R² ${gSt.loo_r2.toFixed(3)})` : 'Degraded LOO' }), E('td', { text: 'REJECTED: worsens WF medX & WF/LOO R² (Odds neg. beta)' })),
-      E('tr', null, E('td', { text: '+ Age / Chains (Val)' }), E('td', { class: 'num neg', text: aSt && cSt ? `x${aSt.wf_med_x.toFixed(2)} / x${cSt.wf_med_x.toFixed(2)}` : 'Degraded WF' }), E('td', { class: 'num neg', text: aSt && cSt ? `x${aSt.loo_med_x.toFixed(2)} / x${cSt.loo_med_x.toFixed(2)}` : 'Degraded LOO' }), E('td', { text: 'REJECTED in Val (Listed age & Chains KEPT in Odds)' })),
-      E('tr', null, E('td', { text: 'Token Odds (442 clean)' }), E('td', { class: 'num pos', text: `AUC ${HO.odds_wf_auc.toFixed(3)} · B ${HO.odds_wf_brier.toFixed(3)}` }), E('td', { class: 'num pos', text: `AUC ${HO.odds_loo_auc.toFixed(3)} · B ${HO.odds_loo_brier.toFixed(3)}` }), E('td', { text: 'Odds: Age, Cat, TVL, Chains, 180d TVL · DROPPED: 7d' })),
+      E('tr', null, TD(0, 'Flat 0.25x TVL (base)'), TD('num', `x${HO.val_wf_flat_med_x.toFixed(2)} (R² -0.238)`), TD('num', `x${HO.val_loo_flat_med_x.toFixed(2)} (R² -0.037)`), TD(0, 'Baseline reference')),
+      E('tr', null, TD(0, 'Fitted Val (12-feat+yW+Cat)'), TD('num pos', `x${HO.val_wf_med_x.toFixed(2)} (${HO.val_wf_lift.toFixed(2)}×)`), TD('num pos', `x${HO.val_loo_med_x.toFixed(2)} (${HO.val_loo_lift.toFixed(2)}×)`), TD(0, `KEPT: ${HO.val_kept.join(', ')}`)),
+      E('tr', null, TD(0, '+ 7d TVL growth (Val)'), TD('num neg', gSt ? `x${gSt.wf_med_x.toFixed(2)} (R² ${gSt.wf_r2.toFixed(3)})` : 'Degraded WF'), TD('num neg', gSt ? `x${gSt.loo_med_x.toFixed(2)} (R² ${gSt.loo_r2.toFixed(3)})` : 'Degraded LOO'), TD(0, 'REJECTED: worsens all 6/6 WF/LOO metrics (Odds neg. beta)')),
+      E('tr', null, TD(0, '+ Age / Chains (Val)'), TD('num neg', aSt && cSt ? `x${aSt.wf_med_x.toFixed(2)} / x${cSt.wf_med_x.toFixed(2)}` : 'Degraded WF'), TD('num neg', aSt && cSt ? `x${aSt.loo_med_x.toFixed(2)} / x${cSt.loo_med_x.toFixed(2)}` : 'Degraded LOO'), TD(0, 'REJECTED in Val (Listed age & Chains KEPT in Odds)')),
+      E('tr', null, TD(0, 'Token Odds (442 clean)'), TD('num pos', `AUC ${HO.odds_wf_auc.toFixed(3)} · B ${HO.odds_wf_brier.toFixed(3)}`), TD('num pos', `AUC ${HO.odds_loo_auc.toFixed(3)} · B ${HO.odds_loo_brier.toFixed(3)}`), TD(0, 'Odds: Age, Cat, TVL, Chains, 180d TVL, TakeR · DROP: 7d')),
      ),
     ),
     E('p', { class: 'disclaimer', text: 'DefiLlama records are not proof that no token exists; this radar states whether a protocol records no token in the sealed snapshot. Farm verdicts evaluate an illustrative 5% TVL-pro-rata benchmark vs chain gas — never a promised airdrop or financial advice.' }),

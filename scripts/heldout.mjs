@@ -37,6 +37,7 @@ import {
   stdHist,
   stdStage2,
   takeRate180Feature,
+  trTrendAllFeature,
 } from '../lib/model.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -101,8 +102,10 @@ const valPeers = snapshot.protocols
       logChains: Math.log2(Math.max(1, p.chains.length)),
       rev180d: fRec?.revenue_180d_sum ?? 0,
       rev365d: fRec?.revenue_365d_sum ?? 0,
+      revAll: fRec?.revenue_all_sum ?? 0,
       fees30d: fRec?.fees_30d_sum ?? 0,
       fees180d: fRec?.fees_180d_sum ?? 0,
+      feesAll: fRec?.fees_all_sum ?? 0,
     };
   });
 
@@ -205,6 +208,16 @@ function fitValSpec(train, spec) {
       norm: takeRate180Norm,
     });
   }
+  if (spec.trTrend) {
+    const trTrendNorm = stage2NonNullStats(
+      train.map((d) => trTrendAllFeature(d.rev180d, d.fees180d, d.revAll, d.feesAll)),
+    );
+    s2Terms.push({
+      fn: (d) => stdStage2(trTrendAllFeature(d.rev180d, d.fees180d, d.revAll, d.feesAll), trTrendNorm),
+      ridge: cfg.hist_tr_trend_ridge,
+      norm: trTrendNorm,
+    });
+  }
 
   let s2Slopes = [];
   if (s2Terms.length > 0) {
@@ -288,23 +301,28 @@ function testValSpec(spec) {
 
 // ---------------------------------------------------------------- 2. Token launch odds ablations (442 clean protocols)
 
-const cleanAll = snapshot.protocols.filter(passesProductRule).map((p) => ({
-  slug: p.slug,
-  cat: p.category ?? 'Other',
-  hasTok: recordsNoToken(p) ? 0 : 1,
-  logTvl: Math.log(Math.max(1, p.tvl_usd)),
-  g7log: Math.log(1 + clamp(p.change_7d ?? 0, -80, 200) / 100),
-  g180: histG180(p.slug),
-  age: ageDays(snapshot.as_of, p.listed_at),
-  listed_at: p.listed_at,
-  logChains: Math.log2(Math.max(1, p.chains.length)),
-}));
+const cleanAll = snapshot.protocols.filter(passesProductRule).map((p) => {
+  const fRec = feesOf(p.slug);
+  return {
+    slug: p.slug,
+    cat: p.category ?? 'Other',
+    hasTok: recordsNoToken(p) ? 0 : 1,
+    logTvl: Math.log(Math.max(1, p.tvl_usd)),
+    g7log: Math.log(1 + clamp(p.change_7d ?? 0, -80, 200) / 100),
+    g180: histG180(p.slug),
+    takeRate180: takeRate180Feature(fRec?.revenue_180d_sum ?? 0, fRec?.fees_180d_sum ?? 0),
+    age: ageDays(snapshot.as_of, p.listed_at),
+    listed_at: p.listed_at,
+    logChains: Math.log2(Math.max(1, p.chains.length)),
+  };
+});
 
 function fitOddsSpec(train, spec) {
   const baseRate = mean(train.map((d) => d.hasTok));
   const ages = train.filter((d) => d.age !== null).map((d) => d.age);
   const medAge = ages.length > 0 ? median(ages) : 365;
   const hs = histStats(train.map((d) => d.g180));
+  const trSt = stage2NonNullStats(train.map((d) => d.takeRate180));
   const catLO = new Map();
   if (spec.cat) {
     const byCat = new Map();
@@ -327,6 +345,7 @@ function fitOddsSpec(train, spec) {
     if (spec.chains) v.push(d.logChains);
     if (spec.cat) v.push(catLO.get(d.cat) ?? 0);
     if (spec.g180) v.push(stdHist(d.g180, hs));
+    if (spec.takeRate180) v.push(stdStage2(d.takeRate180, trSt));
     if (spec.growth) v.push(d.g7log);
     return v;
   };
@@ -403,13 +422,15 @@ const valRev8Spec = { tvl: true, eraInter: true, g180: true, breadth: true, chai
 const valRev8 = testValSpec(valRev8Spec);
 const valRev10Spec = { ...valRev8Spec, revSigned365: true };
 const valRev10 = testValSpec(valRev10Spec);
-const valKeptSpec = { ...valRev10Spec, takeRate180: true, infAge: true };
+const valRev11Spec = { ...valRev10Spec, takeRate180: true, infAge: true };
+const valRev11 = testValSpec(valRev11Spec);
+const valKeptSpec = { ...valRev11Spec, trTrend: true };
 const valKept = testValSpec(valKeptSpec);
 const valPlusGrowth = testValSpec({ ...valKeptSpec, growth: true });
 const valPlusAge = testValSpec({ ...valKeptSpec, age: true });
 const valPlusChains = testValSpec({ ...valKeptSpec, chains: true });
 
-console.log(`\n[1] CONDITIONAL LAUNCH VALUATION — E[MCap | token launches] (119 non-CEX live peers, 44 walk-forward; Stage-1 Huber d=1.0, r=[0,1,20,${cfg.hist_growth_ridge},${cfg.hist_breadth_ridge},${cfg.hist_chain_age_ridge}], yW=[${cfg.val_y_winsor_lo},${cfg.val_y_winsor_hi}], undated infAge + Stage-2 r=[${cfg.hist_div_ridge},${cfg.hist_rev_tvl_ridge},${cfg.hist_fees_gro_ridge},${cfg.hist_rev_signed365_ridge},${cfg.hist_take_rate180_ridge}])`);
+console.log(`\n[1] CONDITIONAL LAUNCH VALUATION — E[MCap | token launches] (119 non-CEX live peers, 44 walk-forward; Stage-1 Huber d=1.0, r=[0,1,20,${cfg.hist_growth_ridge},${cfg.hist_breadth_ridge},${cfg.hist_chain_age_ridge}], yW=[${cfg.val_y_winsor_lo},${cfg.val_y_winsor_hi}], undated infAge + Stage-2 r=[${cfg.hist_div_ridge},${cfg.hist_rev_tvl_ridge},${cfg.hist_fees_gro_ridge},${cfg.hist_rev_signed365_ridge},${cfg.hist_take_rate180_ridge},${cfg.hist_tr_trend_ridge}])`);
 console.log('Term / Model                         | WF medX (lift)  WF gmX  WF R2  | LOO medX (lift) LOO gmX LOO R2 | Verdict');
 console.log('-------------------------------------+--------------------------------+--------------------------------+--------');
 for (const [label, r, verdict] of [
@@ -422,7 +443,8 @@ for (const [label, r, verdict] of [
   [`+ Stage-2 -min(0,div)^2 (r=${cfg.hist_div_ridge})`, valRev7, 'KEEP'],
   [`+ Stage-2 revtvlW+feesgro (r=${cfg.hist_rev_tvl_ridge},${cfg.hist_fees_gro_ridge})`, valRev8, 'KEEP'],
   [`+ Stage-2 revSignedLog365 (r=${cfg.hist_rev_signed365_ridge})`, valRev10, 'KEEP'],
-  [`+ takeRate180(r=${cfg.hist_take_rate180_ridge})+infAge`, valKept, 'KEEP'],
+  [`+ takeRate180(r=${cfg.hist_take_rate180_ridge})+infAge`, valRev11, 'KEEP'],
+  [`+ Stage-2 trTrendAll (r=${cfg.hist_tr_trend_ridge})`, valKept, 'KEEP'],
   ['+ 7d TVL growth (tested)', valPlusGrowth, 'DROP'],
   ['+ Listed age (tested)', valPlusAge, 'DROP'],
   ['+ Multi-chain breadth (tested)', valPlusChains, 'DROP'],
@@ -439,7 +461,7 @@ console.log(
   `Full valuation beta: [${valKept.fullBeta.map((b) => b.toFixed(4)).join(', ')}], Stage-2 slopes=[${valKept.fullS2Slopes.map((b) => b.toFixed(4)).join(', ')}] | Empirical LOO 50% PI multipliers: [x${valKept.loo.pi50Low.toFixed(2)}, x${valKept.loo.pi50High.toFixed(2)}]`,
 );
 console.log(
-  `Raw Rev11 exact check: WF medX=${valKept.wf.medX} (gmX=${valKept.wf.gmX.toFixed(4)}, R2=${valKept.wf.r2.toFixed(4)}) | LOO medX=${valKept.loo.medX} (gmX=${valKept.loo.gmX.toFixed(4)}, R2=${valKept.loo.r2.toFixed(4)})`,
+  `Raw Rev12 exact check: WF medX=${valKept.wf.medX} (gmX=${valKept.wf.gmX.toFixed(4)}, R2=${valKept.wf.r2.toFixed(4)}) | LOO medX=${valKept.loo.medX} (gmX=${valKept.loo.gmX.toFixed(4)}, R2=${valKept.loo.r2.toFixed(4)})`,
 );
 
 const oddsBase = testOddsSpec({});
@@ -447,8 +469,9 @@ const oddsAge = testOddsSpec({ age: true });
 const oddsAgeCat = testOddsSpec({ age: true, cat: true });
 const oddsAgeCatCh = testOddsSpec({ age: true, cat: true, chains: true });
 const oddsRev3 = testOddsSpec({ age: true, cat: true, chains: true, tvl: true });
-const oddsKept = testOddsSpec({ age: true, cat: true, chains: true, tvl: true, g180: true });
-const oddsPlusGrowth = testOddsSpec({ age: true, cat: true, chains: true, tvl: true, g180: true, growth: true });
+const oddsRev11 = testOddsSpec({ age: true, cat: true, chains: true, tvl: true, g180: true });
+const oddsKept = testOddsSpec({ age: true, cat: true, chains: true, tvl: true, g180: true, takeRate180: true });
+const oddsPlusGrowth = testOddsSpec({ age: true, cat: true, chains: true, tvl: true, g180: true, takeRate180: true, growth: true });
 
 console.log('\n[2] EMPIRICAL TOKEN LAUNCH ODDS — P(token | features) (442 clean protocols, 192 walk-forward)');
 console.log('Term / Model                         | WF AUC  WF Brier  WF LL  | LOO AUC LOO Brier LOO LL | Verdict');
@@ -459,7 +482,8 @@ for (const [label, r, verdict] of [
   ['+ Category token rate (k=16)', oddsAgeCat, 'KEEP'],
   ['+ Multi-chain breadth', oddsAgeCatCh, 'KEEP'],
   ['+ TVL scale', oddsRev3, 'KEEP'],
-  ['+ 180d TVL growth (log, std)', oddsKept, 'KEEP'],
+  ['+ 180d TVL growth (log, std)', oddsRev11, 'KEEP'],
+  ['+ 180d take-rate (rev/fees, std)', oddsKept, 'KEEP'],
   ['+ 7d TVL growth (neg. beta)', oddsPlusGrowth, 'DROP'],
 ]) {
   console.log(
@@ -472,57 +496,69 @@ console.log(
   `Full odds beta: [${oddsKept.fullBeta.map((b) => b.toFixed(4)).join(', ')}] | Note: 7d growth coeff in odds = ${oddsPlusGrowth.fullBeta.at(-1).toFixed(4)} (spurious snapshot-week market beta artifact -> DROPPED).`,
 );
 
-// Hard assertions: kept models must beat baseline, Rev8 & Rev10 medX/gmX (plus LOO R2), hit target WF<2.26 & LOO<2.99, reproduce Rev11 exact 4-decimal expectations, and every dropped valuation term must fail at least one test.
+// Hard assertions: kept models must beat baseline & Rev11 on ALL 6/6 valuation metrics & ALL 6/6 odds metrics, clear LOO < 2.80 stretch target, reproduce Rev12 exact 4-decimal expectations, and every dropped term must fail held-out tests.
 const assertions = [
   [
-    'Kept val WF medX < base & Rev10 (exact 2.2106/4.3540/0.1284, target < 2.26)',
+    'Kept val WF medX < base & Rev11 (exact 2.2061/4.3020/0.1380, target < 2.26)',
     valKept.wf.medX < valBase.wf.medX &&
-      valKept.wf.medX < valRev10.wf.medX &&
+      valKept.wf.medX < valRev11.wf.medX &&
       valKept.wf.medX < 2.26 &&
-      valKept.wf.medX.toFixed(4) === '2.2106' &&
-      valKept.wf.gmX.toFixed(4) === '4.3540' &&
-      valKept.wf.r2.toFixed(4) === '0.1284',
+      valKept.wf.medX.toFixed(4) === '2.2061' &&
+      valKept.wf.gmX.toFixed(4) === '4.3020' &&
+      valKept.wf.r2.toFixed(4) === '0.1380',
   ],
   [
-    'Kept val LOO medX < base & Rev10 (exact 2.9689/4.4454/0.1807, target < 2.99)',
+    'Kept val LOO medX < base & Rev11 (exact 2.7931/4.3696/0.1997, stretch < 2.80)',
     valKept.loo.medX < valBase.loo.medX &&
-      valKept.loo.medX < valRev10.loo.medX &&
-      valKept.loo.medX < 2.99 &&
-      valKept.loo.medX.toFixed(4) === '2.9689' &&
-      valKept.loo.gmX.toFixed(4) === '4.4454' &&
-      valKept.loo.r2.toFixed(4) === '0.1807',
+      valKept.loo.medX < valRev11.loo.medX &&
+      valKept.loo.medX < 2.80 &&
+      valKept.loo.medX.toFixed(4) === '2.7931' &&
+      valKept.loo.gmX.toFixed(4) === '4.3696' &&
+      valKept.loo.r2.toFixed(4) === '0.1997',
   ],
   [
-    'Kept val zero-regression gmX & R2 vs Rev8 (WF & LOO) + 5/6 vs Rev10 (WF gmX, LOO gmX/R2)',
-    valKept.wf.gmX <= valRev8.wf.gmX &&
-      valKept.loo.gmX <= valRev8.loo.gmX &&
-      valKept.wf.r2 >= valRev8.wf.r2 &&
-      valKept.loo.r2 >= valRev8.loo.r2 &&
-      valKept.wf.gmX <= valRev10.wf.gmX &&
-      valKept.loo.gmX <= valRev10.loo.gmX &&
-      valKept.loo.r2 >= valRev10.loo.r2,
+    'Kept val zero-regression on ALL 6/6 metrics vs Rev10 & Rev11 (WF & LOO medX/gmX/R2)',
+    valKept.wf.medX < valRev11.wf.medX &&
+      valKept.wf.gmX < valRev11.wf.gmX &&
+      valKept.wf.r2 > valRev11.wf.r2 &&
+      valKept.wf.r2 > valRev10.wf.r2 &&
+      valKept.loo.medX < valRev11.loo.medX &&
+      valKept.loo.gmX < valRev11.loo.gmX &&
+      valKept.loo.r2 > valRev11.loo.r2,
   ],
   ['Kept val improves over TVL-only on BOTH WF and LOO medX & R2', valKept.wf.medX < valTvl.wf.medX && valKept.loo.medX < valTvl.loo.medX && valKept.wf.r2 > valTvl.wf.r2 && valKept.loo.r2 > valTvl.loo.r2],
-  // 7d growth stays DROPPED: degrades 5/6 metrics (WF medX 2.2106->2.2386, WF gmX 4.3540->4.3641, WF R2 0.1284->0.1184, LOO gmX 4.4454->4.4574, LOO R2 0.1807->0.1754); LOO medX alone dips to 2.9528 (same pattern as Rev6/Rev7; Rev10 4-way check noted transparently).
   [
-    'Dropped val growth fails WF medX, WF/LOO gmX & WF/LOO R2 (5/6 degraded)',
+    'Dropped val growth degrades ALL 6/6 metrics (WF & LOO medX, gmX & R2)',
     valPlusGrowth.wf.medX > valKept.wf.medX &&
       valPlusGrowth.wf.gmX > valKept.wf.gmX &&
       valPlusGrowth.wf.r2 < valKept.wf.r2 &&
+      valPlusGrowth.loo.medX > valKept.loo.medX &&
       valPlusGrowth.loo.gmX > valKept.loo.gmX &&
       valPlusGrowth.loo.r2 < valKept.loo.r2,
   ],
-  // Age stays DROPPED on the chronological walk-forward test & LOO R2; LOO medX alone does not save it.
-  ['Dropped val age fails WF medX & LOO R2', valPlusAge.wf.medX > valKept.wf.medX && valPlusAge.loo.r2 < valKept.loo.r2],
-  ['Dropped val chains fails WF medX & LOO R2', valPlusChains.wf.medX > valKept.wf.medX && valPlusChains.loo.r2 < valKept.loo.r2],
-  ['Kept odds improves WF Brier & LOO Brier vs base', oddsKept.wf.brier < oddsBase.wf.brier && oddsKept.loo.brier < oddsBase.loo.brier],
+  ['Dropped val age fails WF & LOO medX and LOO R2', valPlusAge.wf.medX > valKept.wf.medX && valPlusAge.loo.medX > valKept.loo.medX && valPlusAge.loo.r2 < valKept.loo.r2],
+  ['Dropped val chains fails WF medX & WF/LOO R2', valPlusChains.wf.medX > valKept.wf.medX && valPlusChains.wf.r2 < valKept.wf.r2 && valPlusChains.loo.r2 < valKept.loo.r2],
   [
-    'Kept odds 4 snapshot slopes positive, val g180<=0 & 5 Stage-2 slopes [+,+,+,+,-]',
+    'Kept odds improves ALL 6/6 metrics vs base & Rev11 (WF AUC 0.671/B 0.1989, LOO AUC 0.762/B 0.1956)',
+    oddsKept.wf.auc > oddsRev11.wf.auc &&
+      oddsKept.wf.brier < oddsRev11.wf.brier &&
+      oddsKept.wf.ll < oddsRev11.wf.ll &&
+      oddsKept.loo.auc > oddsRev11.loo.auc &&
+      oddsKept.loo.brier < oddsRev11.loo.brier &&
+      oddsKept.loo.ll < oddsRev11.loo.ll &&
+      oddsKept.wf.brier < oddsBase.wf.brier &&
+      oddsKept.loo.brier < oddsBase.loo.brier,
+  ],
+  [
+    'Kept odds snapshot+tr180 slopes positive, val g180<=0 & 6 Stage-2 slopes [+,+,+,+,-,+]',
     oddsKept.fullBeta.slice(1, 5).every((b) => b > 0) &&
+      oddsKept.fullBeta[5] < 0 &&
+      oddsKept.fullBeta[6] > 0 &&
       valKept.fullBeta[3] <= 0 &&
-      valKept.fullS2Slopes.length === 5 &&
+      valKept.fullS2Slopes.length === 6 &&
       valKept.fullS2Slopes.slice(0, 4).every((b) => b > 0) &&
-      valKept.fullS2Slopes[4] < 0,
+      valKept.fullS2Slopes[4] < 0 &&
+      valKept.fullS2Slopes[5] > 0,
   ],
   ['Dropped odds growth slope is negative artifact', oddsPlusGrowth.fullBeta.at(-1) < 0],
 ];

@@ -1,11 +1,11 @@
 // Token Radar Valuation, Odds & Farm Engine (offline parity; 1st in dossier).
-// HELD-OUT (scripts/heldout.mjs, 2026-11-14 + baked history <=2026-11-14, 758 protos):
-//  [1] Val: Huber(d=1,r=[0,1,20,50,50,150],yW[p5,p95],infAge undated)+S2 r=[5,50,50,50,300] (119p):
-//      WF(44): x2.21(2.2106) vs x4.14 (1.87x; gmX x4.35; R2 +0.1284)
-//      LOO(119): x2.97(2.9689) vs x4.96 (1.67x; gmX x4.45; R2 +0.1807); PI50 [x0.35,x3.17]
-//      KEPT: TVL,Era*TVL,g180,g180*ch^0.6,cg180*ln1p(ageEff),yW,CatRes(5,12),S2 divNegSq+revtvlW+feesgro+revS365+takeR180(r=300)
-//      DROP: 7d growth (WF x2.24, R2 down), Age-Val (WF x2.65), Chains (WF x2.25), LAD/kNN/GBM/RF
-//  [2] Odds (r=3,442p): LOO AUC 0.751 (B 0.1994/0.2484), WF 0.651 (B 0.2056/0.2870); DROP 7d
+// HELD-OUT (scripts/heldout.mjs, 2026-11-14 + protocol's own DeFiLlama TVL/fees <=2026-11-14, zero look-ahead, zero hardcoded names):
+//  [1] Val: Huber(d=1,r=[0,1,20,50,50,150],yW[p5,p95],infAge undated)+S2 r=[5,50,50,50,300,20] (119p):
+//      WF(44): x2.21(2.2061) vs x4.14 (1.88x; gmX x4.30; R2 +0.1380)
+//      LOO(119): x2.79(2.7931) vs x4.96 (1.78x; gmX x4.37; R2 +0.1997); PI50 [x0.37,x2.87]
+//      KEPT: TVL,Era*TVL,g180,g180*ch^0.6,cg180*ln1p(ageEff),yW,CatRes(5,12),S2 divNegSq+revtvlW+feesgro+revS365+takeR180+trTrendAll(r=20)
+//      DROP: 7d growth (6/6 degraded: WF x2.23, LOO x2.795), Age-Val (WF x2.59), Chains (WF x2.28), LAD/kNN/GBM/RF
+//  [2] Odds (r=3,442p): LOO AUC 0.762 (B 0.1956/0.2484), WF 0.671 (B 0.1989/0.2870) [+takeRate180, 192/192 WF]; DROP 7d
 //  [3] EV = max(1,round(TVL*clamp(size*cat,0.015,6)*odds)) | [4] Farm: Gas-Basis (be>10x=Gas-Blocked)
 (() => {
  'use strict';
@@ -38,15 +38,17 @@
   const fg = row.hist_fees_gro != null && isFinite(row.hist_fees_gro) ? row.hist_fees_gro : null;
   const rs = row.hist_rev_signed365 != null && isFinite(row.hist_rev_signed365) ? row.hist_rev_signed365 : 0;
   const tr = row.hist_take_rate180 != null && isFinite(row.hist_take_rate180) ? row.hist_take_rate180 : null;
+  const tt = row.hist_tr_trend != null && isFinite(row.hist_tr_trend) ? row.hist_tr_trend : null;
   const rtC = rt != null && fitted.val_rev_tvl_wlo != null && fitted.val_rev_tvl_whi != null ? clamp(rt, fitted.val_rev_tvl_wlo, fitted.val_rev_tvl_whi) : rt;
   const zRt = rtC != null ? zStd(rtC, 0, fitted.val_rev_tvl_mean || 0, fitted.val_rev_tvl_sd || 1) : 0;
   const zFg = fg != null ? zStd(fg, 0, fitted.val_fees_gro_mean || 0, fitted.val_fees_gro_sd || 1) : 0;
   const zRs = zStd(rs, 0, fitted.val_rev_signed365_mean || 0, fitted.val_rev_signed365_sd || 1);
   const zTr = tr != null ? zStd(tr, 0, fitted.val_take_rate180_mean || 0, fitted.val_take_rate180_sd || 1) : 0;
+  const zTt = tt != null ? zStd(tt, 0, fitted.val_tr_trend_mean || 0, fitted.val_tr_trend_sd || 1) : 0;
   const sizeMult = Math.exp(
    fitted.val_intercept + tvlSlope * xTvl + fitted.val_era_slope * (era * xTvl) +
    (fitted.val_hist_slope || 0) * zVal + (fitted.val_breadth_slope || 0) * zBr + (fitted.val_chain_age_slope || 0) * zCa +
-   (fitted.val_div_slope || 0) * (-dv * dv) + (fitted.val_rev_tvl_slope || 0) * zRt + (fitted.val_fees_gro_slope || 0) * zFg + (fitted.val_rev_signed365_slope || 0) * zRs + (fitted.val_take_rate180_slope || 0) * zTr
+   (fitted.val_div_slope || 0) * (-dv * dv) + (fitted.val_rev_tvl_slope || 0) * zRt + (fitted.val_fees_gro_slope || 0) * zFg + (fitted.val_rev_signed365_slope || 0) * zRs + (fitted.val_take_rate180_slope || 0) * zTr + (fitted.val_tr_trend_slope || 0) * zTt
   );
   const catMult = Math.pow(Math.max(1e-6, row.cat_multiple), catWeight);
   const effMult = clamp(sizeMult * catMult, fitted.ratio_floor, fitted.ratio_cap);
@@ -55,7 +57,8 @@
   const ageUsed = row.age_days != null ? row.age_days : fitted.odds_median_age_days;
   const logCh = Math.log2(Math.max(1, nCh));
   const zOdds = zStd(g180, fitted.odds_hist_med, fitted.odds_hist_mean, fitted.odds_hist_sd);
-  const baseZ = fitted.odds_intercept + fitted.odds_tvl_slope * xTvl + fitted.odds_chain_slope * logCh + fitted.odds_cat_slope * row.cat_log_odds + (fitted.odds_hist_slope || 0) * zOdds;
+  const zTrOdds = tr != null ? zStd(tr, 0, fitted.odds_take_rate180_mean || 0, fitted.odds_take_rate180_sd || 1) : 0;
+  const baseZ = fitted.odds_intercept + fitted.odds_tvl_slope * xTvl + fitted.odds_chain_slope * logCh + fitted.odds_cat_slope * row.cat_log_odds + (fitted.odds_hist_slope || 0) * zOdds + (fitted.odds_take_rate180_slope || 0) * zTrOdds;
   const pNow = sigmoid(baseZ + fitted.odds_age_slope * (ageUsed / 365 - 1));
   const pHorizon = sigmoid(baseZ + fitted.odds_age_slope * ((ageUsed + horizon) / 365 - 1));
   const rawHazard = clamp((pHorizon - pNow) / Math.max(0.05, 1 - pNow), fitted.hazard_floor, fitted.hazard_cap);
